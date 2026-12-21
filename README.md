@@ -24,6 +24,73 @@ Moonboard B has 198 LEDs, one per grid hole (11 columns × 18 rows). They're WS2
 Pi's GPIO, driven with `PiWS281x`. The strip runs up and down the columns in a snake pattern
 (`led/led_mapping_sequential.json`).
 
+## Wiring the lights to the Pi
+
+The LEDs are 5 V **WS2811 / WS2812 ("NeoPixel")** pixels on one data line. The program drives them
+with the `rpi_ws281x` library through BiblioPixel's `PiWS281X` driver, which uses **GPIO 18**.
+
+![Wiring on the Pi header (from the upstream project)](doc/raspi_wiring.png)
+
+**Pi header pins** (the same on every 40-pin Pi):
+
+| LED strip wire (colours vary) | Pi pin |
+|---|---|
+| **Data** (often green) | **Pin 12 = GPIO 18** |
+| **Ground** (often white or black) | **Pin 6 (GND)**, and to the power supply's **−** |
+| **5 V** (often red) | The power supply's **+**, **not** the Pi |
+
+```
+ Pi 40-pin header (USB ports at the bottom)      5 V power supply
+   pin 2  (5V)   o o  pin 1                         +  ──────────────┬──── 5 V into strip start
+   pin 4  (5V)   o o                                                 └──── 5 V into strip end (and middle)
+   pin 6  (GND)  o o  ──── GND ───────────────────  −  ───┬──────────────── GND into strip start
+                 o o                                       └──────────────── GND into strip end
+   pin 12 (GPIO18) o o
+         │
+         └──── DATA ── (330 Ω resistor, optional) ──── DATA IN at strip start (arrow side)
+```
+
+**Steps**
+1. **Power off** the supply and the Pi.
+2. **Find the strip's start**: WS281x strips only take data one way; the arrows on the strip point
+   away from the input end. Connect data to the input end.
+3. **Data:** Pi **pin 12 (GPIO 18)** → the strip's DATA IN. A 330 Ω resistor in the line, close to
+   the strip, protects the first LED. If the first LEDs flicker or show wrong colours, add a
+   3.3 V → 5 V level shifter (for example a 74AHCT125) between the Pi and the strip.
+4. **Ground:** join the Pi's **pin 6 (GND)**, the power supply's **−** and the strip's GND. A shared
+   ground is required, or the data signal won't work.
+5. **5 V for the LEDs:** from the power supply straight to the strip, **at both ends** (and the
+   middle on a long run). 198 LEDs can draw up to about 12 A at full white, which is far more than
+   the Pi can pass, and long strips turn red/yellow at the far end without extra feeds. Use a
+   5 V supply of at least 60 W (the upstream build used a Mean Well MDR-60-5).
+6. **Powering the Pi:** either its own USB-C/micro-USB supply (simplest), or the same 5 V supply
+   into pin 2 or 4. Pins 2 and 4 bypass the Pi's fuse, so only do that with a good, fused 5 V
+   supply.
+7. **Lay the strip** so LED 0 is at **A1** (bottom-left), then snake: up column A to A18, down
+   column B from B18 to B1, up column C, and so on to K. That's 11 × 18 = 198 LEDs, matching
+   `led/led_mapping_sequential.json`. A different path needs a different mapping file
+   (`led/create_nth_led_layout.py` helps make one).
+
+**Testing**
+```bash
+sudo systemctl stop moonboard.service
+cd ~/moonboard/led
+sudo python3 moonboard.py --driver_type PiWS281x --led_mapping led_mapping_sequential.json
+sudo systemctl start moonboard.service
+```
+This runs the LED layout test for 10 seconds (`--duration` changes it), so you can check that the
+LEDs light in order from A1. Or just connect with the MoonBoard app or Board Lights and light a problem.
+
+**If the lights misbehave**
+- **Nothing lights:** check data goes into the strip's input end, the grounds are joined, and
+  `/var/log/moonboard` shows the `PiWS281x` driver starting (not the dummy driver).
+- **Random colours / flicker:** shorten the data wire, add the resistor or a level shifter.
+- **Pi 3 / Pi 4:** GPIO 18 uses the PWM hardware that also drives the headphone jack. If the LEDs
+  glitch, turn the Pi's audio off: `dtparam=audio=off` in `/boot/firmware/config.txt`, then reboot.
+- **Pi 5:** not supported by `rpi_ws281x`.
+- **Colours swapped** (red shows as green): the strip uses a different colour order (GRB vs RGB);
+  the channel order is set where `PiWS281X` is created in `led/moonboard.py`.
+
 ## Apps that work with it
 
 - **The official MoonBoard app.** It connects to "Moonboard B" with no pairing needed.
