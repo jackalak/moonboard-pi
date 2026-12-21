@@ -10,6 +10,8 @@ import logging
 from moonboard_app_protocol import UnstuffSequence, decode_problem_string
 
 import os
+import re
+import errno
 import threading
 import pty
  
@@ -21,8 +23,17 @@ GATT_CHRC_IFACE =              'org.bluez.GattCharacteristic1'
 UART_SERVICE_UUID =            '6e400001-b5a3-f393-e0a9-e50e24dcca9e'
 UART_RX_CHARACTERISTIC_UUID =  '6e400002-b5a3-f393-e0a9-e50e24dcca9e'
 UART_TX_CHARACTERISTIC_UUID =  '6e400003-b5a3-f393-e0a9-e50e24dcca9e'
-LOCAL_NAME =                   'Moonboard A'
+LOCAL_NAME =                   'Moonboard B'
 SERVICE_NAME=                  'com.moonboard'
+# Name the MoonBoard app sees when it scans.
+ADV_NAME =                     LOCAL_NAME
+# The board advertises from its own static random address, separate from the
+# Pi's public Bluetooth address. Phones paired with "raspberrypi" therefore see
+# the board as a new, never-paired LE device, so any phone can connect without
+# pairing. Static random addresses need the top two bits set (first byte C0-FF).
+ADV_ADDRESS =                  'F8:27:EB:87:88:47'
+# Re-enable advertising this often, in case a connect/disconnect was missed.
+ADV_WATCHDOG_SECONDS =         15
 mainloop = None
 
 class RxCharacteristic(Characteristic):
@@ -90,16 +101,46 @@ class MoonApplication(dbus.service.Object):
         cmd = ["sudo","btmon"]
         process = subprocess.Popen(cmd, stdout=out_w)
         f = OutStream(out_r)
+        # Only take "Data:" lines that belong to an ATT write from a phone.
+        # Other Bluetooth traffic also prints "Data:" lines and used to
+        # garble problems that were half received.
+        lines_since_write = None
+        incoming = False
         while True:
             lines, readable = f.read_lines()
             if not readable: break
-            for line in lines:                
-                if line != '':
-                    line = line.decode()
-                    if 'Data:' in line:
-                        data = line.replace(' ','').replace('\x1b','').replace('[0m','').replace('Data:','')
+            for line in lines:
+                if line == '':
+                    continue
+                line = re.sub(r'\x1b\[[0-9;]*m', '', line.decode(errors='replace'))
+                # btmon marks packets from phones with ">" and packets the Pi
+                # sends with "<". Only writes from phones carry app data; the
+                # Pi's own GATT client writes (e.g. a 0x07 byte) must be ignored.
+                if line.startswith('> '):
+                    incoming = True
+                elif line.startswith('< ') or line.startswith('@ '):
+                    incoming = False
+                if 'Disconnect Complete' in line or 'Connection Complete' in line:
+                    # The controller stops advertising when a phone connects
+                    # and does not resume on disconnect: turn it back on so
+                    # the board stays visible to every other phone.
+                    self.logger.info('BLE link change: ' + line.strip())
+                    GLib.idle_add(start_adv, self.logger)
+                if 'ATT: ' in line:
+                    lines_since_write = 0 if ('Write' in line and incoming) else None
+                elif lines_since_write is not None:
+                    lines_since_write += 1
+                    if lines_since_write > 3:
+                        lines_since_write = None
+                if 'Data:' in line and lines_since_write is not None:
+                    data = line.replace(' ','').replace('\x1b','').replace('[0m','').replace('Data:','')
+                    lines_since_write = None
+                    self.logger.info('New data '+ data)
+                    try:
                         self.process_rx(data)
-                        self.logger.info('New data '+ data)
+                    except Exception as e:
+                        self.logger.error('Could not process data {}: {}'.format(data, e))
+                        self.unstuffer.reset()
 
     def process_rx(self,ba):
         new_problem_string= self.unstuffer.process_bytes(ba)
@@ -107,9 +148,9 @@ class MoonApplication(dbus.service.Object):
 
         if new_problem_string is not None:
             problem= decode_problem_string(new_problem_string, flags)
-            self.new_problem(json.dumps(problem))
+            GLib.idle_add(self.new_problem, json.dumps(problem))
             self.unstuffer.flags = ''
-            start_adv(self.logger)
+            GLib.idle_add(start_adv, self.logger)
 
     @dbus.service.signal(dbus_interface="com.moonboard",
                             signature="s")
@@ -164,27 +205,57 @@ def run(*popenargs, **kwargs):
     return retcode, stdout, stderr
 
 
+def hci_cmd(ocf, payload):
+    """Send one LE controller command (OGF 0x08) and return the HCI status byte."""
+    cmd = ["hcitool", "-i", "hci0", "cmd", "0x08", ocf] + payload.split()
+    if os.geteuid() != 0:
+        cmd = ["sudo"] + cmd
+    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    # hcitool prints the Command Complete event; its last byte is the status.
+    out = result.stdout.decode(errors='replace').split()
+    return out[-1] if out else None
+
+
 def setup_adv(logger):
-    logger.info('setup adv')
-    setup_adv = [
-    "hcitool -i hci0 cmd 0x08 0x000a 00",
-    "hcitool -i hci0 cmd 0x08 0x0008 18 02 01 06 02 0a 00 11 07 9e ca dc 24 0e e5 a9 e0 93 f3 a3 b5 01 00 40 6e 00 00 00 00 00 00 00",
-    "hcitool -i hci0 cmd 0x08 0x0009 0d 0c 09 4d 6f 6f 6e 62 6f 61 72 64 20 41",
-    "hcitool -i hci0 cmd 0x08 0x0006 80 02 c0 03 00 00 00 00 00 00 00 00 00 07 00"
-    ]
-    for c in setup_adv:
-        run("sudo "+ c, shell=True)
+    logger.info('setup adv: "{}" from {}'.format(ADV_NAME, ADV_ADDRESS))
+    hci_cmd("0x000a", "00")  # advertising off while we change it
+
+    # LE Set Random Address: our own static address (sent LSB first).
+    addr = ' '.join(reversed(ADV_ADDRESS.lower().split(':')))
+    hci_cmd("0x0005", addr)
+
+    # Advertising data: flags (LE general discoverable, no BR/EDR),
+    # TX power, and the 128-bit Nordic UART service UUID the app looks for.
+    adv = "02 01 06 02 0a 00 11 07 9e ca dc 24 0e e5 a9 e0 93 f3 a3 b5 01 00 40 6e"
+    n = len(adv.split())
+    hci_cmd("0x0008", "{:02x} {} {}".format(n, adv, ' '.join(['00'] * (31 - n))))
+
+    # Scan response: complete local name.
+    name = ' '.join('{:02x}'.format(b) for b in ADV_NAME.encode())
+    name_len = len(ADV_NAME.encode())
+    sr = "{:02x} 09 {}".format(name_len + 1, name)
+    n = len(sr.split())
+    hci_cmd("0x0009", "{:02x} {} {}".format(n, sr, ' '.join(['00'] * (31 - n))))
+
+    # Advertising parameters: 100-150 ms interval (quicker to find than the
+    # old 400-600 ms), connectable undirected, own address = random (static),
+    # all three channels, no filter.
+    hci_cmd("0x0006", "a0 00 f0 00 00 01 00 00 00 00 00 00 00 07 00")
 
 
-def start_adv(logger,start=True):
-    if start:
-        start='01'
-        logger.info('start adv')
-    else:
-        start='00'
-        logger.info('stop adv')
-    start_adv= "hcitool -i hci0 cmd 0x08 0x000a {}".format(start)
-    run("sudo " +start_adv, shell=True)
+def start_adv(logger, start=True, quiet=False):
+    status = hci_cmd("0x000a", "01" if start else "00")
+    if not quiet:
+        logger.info('{} adv (status {})'.format('start' if start else 'stop', status))
+    return False  # so GLib.idle_add runs this only once
+
+
+def adv_watchdog(logger):
+    # 0x0c means "already advertising"; anything else is worth a log line.
+    status = hci_cmd("0x000a", "01")
+    if status not in ('00', '0C'):
+        logger.info('adv watchdog: enable status {}'.format(status))
+    return True  # keep the timer running
 
 def main(logger,adapter):
     global mainloop
@@ -201,7 +272,19 @@ def main(logger,adapter):
     except dbus.exceptions.NameExistsException:
         sys.exit(1)
 
-    app = MoonApplication(bus_name,None,logger)    
+    # The MoonBoard connection needs no pairing. With pairing on, phones that
+    # were ever paired with the Pi get a "Bluetooth pairing request" popup and
+    # are dropped after ~30 s while the Pi waits for a confirmation nobody
+    # gives. Keep pairing off so any phone just connects.
+    try:
+        adapter_props = dbus.Interface(bus.get_object(BLUEZ_SERVICE_NAME, adapter),
+                                       'org.freedesktop.DBus.Properties')
+        adapter_props.Set('org.bluez.Adapter1', 'Pairable', dbus.Boolean(False))
+        logger.info('pairing turned off')
+    except dbus.exceptions.DBusException as e:
+        logger.error('could not turn pairing off: {}'.format(e))
+
+    app = MoonApplication(bus_name,None,logger)
 
     service_manager = dbus.Interface(
                                 bus.get_object(BLUEZ_SERVICE_NAME, adapter),
@@ -218,6 +301,7 @@ def main(logger,adapter):
     
     setup_adv(logger)
     start_adv(logger)
+    GLib.timeout_add_seconds(ADV_WATCHDOG_SECONDS, adv_watchdog, logger)
 
     # Run the loop
     try:

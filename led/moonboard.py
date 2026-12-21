@@ -12,14 +12,18 @@ import time
 import os
 
 class MoonBoard:
-    DEFAULT_PROBLEM_COLORS = {'START':COLORS.blue,'TOP':COLORS.red,'MOVES':COLORS.green}
+    # Same colours as the official MoonBoard box (green start, blue hand, red finish).
+    # START2/MOVES2/TOP2 are the second hold set on the shared-LED wall (2019 holds).
+    DEFAULT_PROBLEM_COLORS = {'START':COLORS.green,'MOVES':COLORS.blue,'TOP':COLORS.red,
+                              'START2':(120,255,120),'MOVES2':(0,255,0),'TOP2':(0,70,0),
+                              'START3':(110,170,255),'MOVES3':(0,0,255),'TOP3':(0,0,70)}
     DEFAULT_COLOR = COLORS.blue #FIXME ?
     X_GRID_NAMES = string.ascii_uppercase[0:11] # FIXME: del
     ROWS = 18 
     COLS = 11
     DEFAULT_BRIGHTNESS = 100 # FIXME: to config file
     SETUP = 'MoonboardMasters2017' # FIXME: to config file / Arg
-    DEFAULT_LED_MAPPING_FILE='led_mapping.json'
+    DEFAULT_LED_MAPPING_FILE='led_mapping_sequential.json'
     # generate with {C+str(n+1):int(i*18+ (1-((-1)**(i%2)))/2*17 + ((-1)**(i%2))*n) for  i, C in enumerate(string.ascii_uppercase[0:11]) for n in range(18) }
     def __init__(self, 
                     driver_type, 
@@ -75,8 +79,8 @@ class MoonBoard:
 
     def show_problem(self, holds, hold_colors={}):
         self.clear()
-        for k in ['START', 'MOVES', 'TOP']:
-            for hold in holds[k]:
+        for k in ['START', 'MOVES', 'TOP', 'START2', 'MOVES2', 'TOP2', 'START3', 'MOVES3', 'TOP3']:
+            for hold in holds.get(k, []):
                 self.set_hold(
                     hold, 
                     hold_colors.get(k, self.DEFAULT_PROBLEM_COLORS[k]),
