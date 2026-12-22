@@ -13,10 +13,12 @@ import os
 
 class MoonBoard:
     # Same colours as the official MoonBoard box (green start, blue hand, red finish).
-    # START2/MOVES2/TOP2 are the second hold set on the shared-LED wall (2019 holds).
+    # START2/MOVES2/TOP2 (green) and START3/MOVES3/TOP3 (blue) are the two hold sets of the
+    # shared-LED wall. Start, hand and finish are lit the same, at full brightness: lighter and
+    # darker shades were hard to tell apart on the wall. The app's picture shows which is which.
     DEFAULT_PROBLEM_COLORS = {'START':COLORS.green,'MOVES':COLORS.blue,'TOP':COLORS.red,
-                              'START2':(120,255,120),'MOVES2':(0,255,0),'TOP2':(0,70,0),
-                              'START3':(110,170,255),'MOVES3':(0,0,255),'TOP3':(0,0,70)}
+                              'START2':(0,255,0),'MOVES2':(0,255,0),'TOP2':(0,255,0),
+                              'START3':(0,0,255),'MOVES3':(0,0,255),'TOP3':(0,0,255)}
     DEFAULT_COLOR = COLORS.blue #FIXME ?
     X_GRID_NAMES = string.ascii_uppercase[0:11] # FIXME: del
     ROWS = 18 

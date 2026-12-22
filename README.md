@@ -105,10 +105,12 @@ Several phones can be connected at once.
 | Letter | Colour | Used for |
 |---|---|---|
 | `S` / `P` / `E` | green / blue / red | Standard MoonBoard start / hand / finish |
-| `U` / `V` / `W` | light / full / dark blue | Start / hand / finish of the hold **above** the LED (2017) |
-| `X` / `Y` / `Z` | light / full / dark green | Start / hand / finish of the hold **beside** the LED (2019) |
+| `U` / `V` / `W` | blue | Start / hand / finish of the hold **above** the LED (2017) |
+| `X` / `Y` / `Z` | green | Start / hand / finish of the hold **beside** the LED (2019) |
 
-`U` to `Z` are used only by Board Lights. In Board Lights' mixed-wall mode, red means both holds
+`U` to `Z` are used only by Board Lights. Start, hand and finish are lit the same, at full
+brightness (lighter and darker shades were hard to tell apart on the wall); the app's picture
+shows which is which. In Board Lights' mixed-wall mode, red means both holds
 of one LED are in the problem. Sending `l##` clears the board.
 
 ## What runs on the Pi
