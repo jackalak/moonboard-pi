@@ -187,6 +187,44 @@ See [home-wall/README.md](home-wall/README.md) for:
 - the system files that live outside the repo on the Pi (systemd units, `/etc/bluetooth/main.conf`,
   the download page) and where each one goes.
 
+## Power cuts
+
+Our wall's power is switched off between sessions, so the Pi loses power without being shut
+down. To keep that from damaging the SD card the Pi runs with a read-only card: Raspberry Pi OS's
+overlay file system. Everything written while the Pi is on (logs, Bluetooth state) lives in
+memory and is gone at the next start; the card itself is never written.
+
+Turn it on (once, with steady power: it rebuilds the start-up files, which takes a few minutes):
+
+```bash
+sudo raspi-config nonint enable_overlayfs   # the system: changes go to memory
+sudo raspi-config nonint enable_bootro      # the boot partition: read-only
+sudo reboot
+```
+
+`home-wall/etc-systemd/journald-moonboard.conf` goes to `/etc/systemd/journald.conf.d/` first, so
+the log can't fill the memory.
+
+**Updating a Pi in this mode.** A changed file is lost at the next start unless it is copied onto
+the card. `home-wall/bin/moonboard-keep` (installed as `/usr/local/bin/moonboard-keep`) does that
+for the files or folders you name. Restart the Pi afterwards, so it runs from the card's copy:
+
+```bash
+sudo moonboard-keep /home/pi/moonboard /home/pi/boardlights-download
+sudo reboot
+```
+
+It takes its copy first and then writes it to the card file by file, and it never removes a
+folder on the card. That matters: the running system sits on top of the card, and removing a
+folder underneath it leaves that folder empty. Don't change files under `/media/root-ro` by hand
+while the Pi is running. Files you deleted are not taken off the card by `moonboard-keep`.
+
+For bigger changes (new packages, system settings) turn the mode off, restart, make the change,
+and turn it on again: `sudo raspi-config nonint disable_overlayfs`, `disable_bootro`, `sudo reboot`.
+
+Checked by cutting a Pi off mid-run (`echo b > /proc/sysrq-trigger`): it came back with every
+service running, a kept file was still there and an unkept one was gone.
+
 ## A second Pi
 
 Every Pi runs the same code. Two things keep them apart:

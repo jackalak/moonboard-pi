@@ -1,0 +1,53 @@
+#!/bin/bash
+# sudo moonboard-keep FILE...      then restart the Pi
+#
+# The Pi runs with a read-only card so a power cut can't damage it: everything
+# written while it is on lives in memory and is gone at the next start. This
+# copies the named files or folders, as they are now, onto the card so they
+# stay. Files you deleted are not taken off the card.
+#
+# The copy is taken first and written to the card after, file by file, and no
+# folder on the card is ever removed: the running system sits on top of the
+# card, and pulling a folder out from under it empties that folder.
+# With no read-only card it does nothing: the files are on the card already.
+set -euo pipefail
+LOWER=/media/root-ro
+[ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
+[ $# -gt 0 ] || { echo "usage: sudo moonboard-keep FILE..." >&2; exit 1; }
+if ! findmnt -n "$LOWER" >/dev/null; then
+  echo "The card is not read-only now: nothing to do."
+  exit 0
+fi
+command -v rsync >/dev/null || { echo "rsync is needed: install it with the read-only mode off" >&2; exit 1; }
+stage=$(mktemp -d /tmp/moonboard-keep.XXXXXX)      # in memory, like everything written while the Pi is on
+trap 'rm -rf "$stage"' EXIT
+n=0
+paths=()
+for f in "$@"; do
+  p=$(realpath -e "$f")
+  case "$p" in /|/proc/*|/sys/*|/dev/*|/run/*|/tmp/*|/media/*|/boot/firmware/*) echo "skipped $p" >&2; continue;; esac
+  mkdir "$stage/$n"
+  cp -a "$p" "$stage/$n/"          # read from the running system before the card is touched
+  paths+=("$p")
+  n=$((n + 1))
+done
+[ $n -gt 0 ] || exit 1
+mount -o remount,rw "$LOWER"
+for i in "${!paths[@]}"; do
+  p=${paths[$i]}
+  src="$stage/$i/$(basename "$p")"
+  mkdir -p "$LOWER$(dirname "$p")"
+  if [ -d "$src" ]; then
+    mkdir -p "$LOWER$p"
+    rsync -a "$src/" "$LOWER$p/"   # each file is written beside the old one and swapped in
+  else
+    rsync -a "$src" "$LOWER$p"
+  fi
+  echo "kept $p"
+done
+sync
+if mount -o remount,ro "$LOWER" 2>/dev/null; then
+  echo "On the card. Restart the Pi when it suits, so it runs from the card's copy."
+else
+  echo "On the card. Restart the Pi now (sudo reboot): the card stays writable until then."
+fi

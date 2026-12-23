@@ -41,6 +41,8 @@ lives in `/home/pi/moonboard`.
 | `systemd/moonboard.service`, `systemd/com.moonboard.service` | `/lib/systemd/system/` (the LED and Bluetooth services) |
 | `etc-bluetooth/main.conf` | `/etc/bluetooth/main.conf`. Pairing with no PIN (`NoInputNoOutput`, `JustWorksRepairing = always`), always pairable and discoverable |
 | `systemd/boardlights-download.service`, `boardlights-download/index.html` | `/etc/systemd/system/` and `/home/pi/boardlights-download/`. A small web page on port 80 for downloading the Board Lights app; put `BoardLights.apk` next to `index.html` |
+| `bin/moonboard-keep` | `/usr/local/bin/moonboard-keep` (executable). Copies changed files onto the read-only card; see "Power cuts" in the main README |
+| `etc-systemd/journald-moonboard.conf` | `/etc/systemd/journald.conf.d/`. Keeps the log small, since it lives in memory when the card is read-only |
 
 After copying service files: `sudo systemctl daemon-reload`, then restart the service you
 changed.
