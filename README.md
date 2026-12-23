@@ -187,10 +187,32 @@ See [home-wall/README.md](home-wall/README.md) for:
 - the system files that live outside the repo on the Pi (systemd units, `/etc/bluetooth/main.conf`,
   the download page) and where each one goes.
 
+## A second Pi
+
+Every Pi runs the same code. Two things keep them apart:
+
+- **Name.** The board shows up as "Moonboard B" unless the Pi has a one-line file
+  `/etc/moonboard-name` with another name (at most 29 plain characters), for example:
+
+  ```bash
+  echo "Moonboard A" | sudo tee /etc/moonboard-name
+  sudo systemctl restart com.moonboard
+  ```
+
+- **Bluetooth address.** The board advertises from an address made from the Pi's own Bluetooth
+  address with the top two bits set (`B8:27:EB:…` becomes `F8:27:EB:…`), so two Pis never share
+  one and a phone that remembers one board doesn't connect to the other.
+
+To set up another Pi: copy this branch to `/home/pi/moonboard`, install the packages and the
+system files listed under "What runs on the Pi" and "Pi OS setup we had to do", give it its own
+name file, and enable the services. A card copied from a working Pi also carries that Pi's SSH
+host keys, paired phones and saved Wi-Fi: make new host keys (`sudo rm /etc/ssh/ssh_host_*` then
+`sudo ssh-keygen -A`) and remove what it shouldn't keep.
+
 ## Updating the Pi
 
-The Pi's `/home/pi/moonboard` is a git checkout of the `home-wall` branch; this repo has it as the
-`pi` remote. After changing code, copy it to the Pi, then restart the service:
+The Pi's `/home/pi/moonboard` holds the files of the `home-wall` branch (a plain copy, not a git
+checkout). After changing code, copy it to the Pi, then restart the service:
 
 ```bash
 sudo systemctl restart moonboard com.moonboard

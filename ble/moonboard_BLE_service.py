@@ -23,7 +23,26 @@ GATT_CHRC_IFACE =              'org.bluez.GattCharacteristic1'
 UART_SERVICE_UUID =            '6e400001-b5a3-f393-e0a9-e50e24dcca9e'
 UART_RX_CHARACTERISTIC_UUID =  '6e400002-b5a3-f393-e0a9-e50e24dcca9e'
 UART_TX_CHARACTERISTIC_UUID =  '6e400003-b5a3-f393-e0a9-e50e24dcca9e'
-LOCAL_NAME =                   'Moonboard B'
+
+
+def board_name(default='Moonboard B'):
+    """The name phones see when they scan.
+
+    A second Pi gets its own name from the one-line file /etc/moonboard-name
+    (for example "Moonboard A"), so every Pi can run the same code. The name
+    has to fit in the scan response: at most 29 plain characters.
+    """
+    try:
+        with open('/etc/moonboard-name') as f:
+            name = f.readline().strip()
+    except (IOError, OSError):
+        return default
+    if name and len(name) <= 29 and all(32 <= ord(c) < 127 for c in name):
+        return name
+    return default
+
+
+LOCAL_NAME =                   board_name()
 SERVICE_NAME=                  'com.moonboard'
 # Name the MoonBoard app sees when it scans.
 ADV_NAME =                     LOCAL_NAME
@@ -31,7 +50,29 @@ ADV_NAME =                     LOCAL_NAME
 # Pi's public Bluetooth address. Phones paired with "raspberrypi" therefore see
 # the board as a new, never-paired LE device, so any phone can connect without
 # pairing. Static random addresses need the top two bits set (first byte C0-FF).
-ADV_ADDRESS =                  'F8:27:EB:87:88:47'
+# It is made from the Pi's own Bluetooth address with the top two bits set
+# (B8:27:EB:87:88:47 gives F8:27:EB:87:88:47), so two Pis never share one.
+
+
+def board_address(default='F8:27:EB:87:88:47', wait_seconds=20):
+    """The static random address to advertise from, made from this Pi's own."""
+    import time
+    for _ in range(wait_seconds * 2):
+        try:
+            out = subprocess.run(['hcitool', 'dev'], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=5).stdout.decode(errors='replace')
+            found = re.search(r'hci0\s+((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})', out)
+            if found and found.group(1) != '00:00:00:00:00:00':
+                parts = found.group(1).upper().split(':')
+                parts[0] = '{:02X}'.format(int(parts[0], 16) | 0xC0)
+                return ':'.join(parts)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        time.sleep(0.5)     # the controller isn't up yet
+    return default
+
+
+ADV_ADDRESS =                  board_address()
 # Re-enable advertising this often, in case a connect/disconnect was missed.
 ADV_WATCHDOG_SECONDS =         15
 mainloop = None
